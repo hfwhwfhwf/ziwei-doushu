@@ -1,0 +1,211 @@
+/* ───────────────────────────────────────────────────────────
+   浮世繪主題：和紙底、藍摺（普魯士藍）為主色、朱色只用在落款印章
+   字體：標題用毛筆字 Yuji Boku，內文用楷書 霞鶩文楷 TC
+   背景：頂端一抹藍色暈染（木版畫的「一文字ぼかし」）＋ 底部浪與赤山
+   ─────────────────────────────────────────────────────────── */
+
+html[data-theme='light'] {
+  /* 色票 */
+  --washi: #e8d7b0;      /* 泛黃和紙 */
+  --washi-hi: #f3e8cc;   /* 亮紙（卡片） */
+  --ai: #1f3b5c;         /* 藍摺 */
+  --ai-mid: #3e6489;
+  --sumi: #2a231e;       /* 墨 */
+  --sumi-2: #4b3f34;
+  --sumi-3: #7a6a55;
+  --shu: #b0301e;        /* 朱（印章） */
+  --sabi: #a24b2a;       /* 赤富士的鏽紅 */
+
+  --font: 'LXGW WenKai TC', 'Kaiti TC', 'BiauKai', 'DFKai-SB', serif;
+  --font-brush: 'Yuji Boku', 'LXGW WenKai TC', 'Kaiti TC', serif;
+
+  /* 對應原專案的設計 token */
+  --bg-0: var(--washi);
+  --bg-1: #e2cfa4;
+  --bg-2: #d9c292;
+  --tx-0: var(--sumi);
+  --tx-1: var(--sumi);
+  --tx-2: var(--sumi-2);
+  --tx-3: var(--sumi-3);
+  --ac: var(--ai);
+  --ac-dim: #142a44;
+  --ac-bg: rgba(31, 59, 92, 0.07);
+  --ac-bdr: rgba(31, 59, 92, 0.3);
+  --bdr: rgba(42, 35, 30, 0.14);
+  --bdr-med: rgba(42, 35, 30, 0.24);
+  --bdr-heavy: rgba(42, 35, 30, 0.38);
+  --sh-xs: none;
+  --sh-sm: 0 1px 0 rgba(42, 35, 30, 0.08);
+  --sh-md: 0 2px 0 rgba(42, 35, 30, 0.1);
+  --sh-lg: 0 3px 0 rgba(42, 35, 30, 0.12);
+  --bg-card: rgba(243, 232, 204, 0.88);
+  --bg-page: transparent;
+  --r-xs: 1px;
+  --r-sm: 2px;
+  --r-md: 3px;
+  --r-lg: 4px;
+  --r-xl: 6px;
+
+  /* 命盤、解讀面板用的變數（原專案沒有定義，這裡補上） */
+  --t-bg: rgba(245, 236, 212, 0.9);
+  --t-card: rgba(245, 236, 212, 0.9);
+  --t-surface: rgba(240, 228, 200, 0.92);
+  --t-border: rgba(42, 35, 30, 0.3);
+  --t-border-acc: rgba(31, 59, 92, 0.45);
+  --t-gold: var(--ai);
+  --t-text: var(--sumi);
+  --t-text1: var(--sumi);
+  --t-text2: var(--sumi-2);
+  --t-faint: var(--sumi-3);
+
+  /* 和紙：細雜訊 + 纖維紋 */
+  background-color: var(--washi);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='260'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .42 0 0 0 0 .31 0 0 0 0 .14 0 0 0 .1 0'/%3E%3C/filter%3E%3Cfilter id='f'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.012 .35' numOctaves='2' seed='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .55 0 0 0 0 .42 0 0 0 0 .2 0 0 0 .14 -.04'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3Crect width='100%25' height='100%25' filter='url(%23f)'/%3E%3C/svg%3E");
+}
+
+html[data-theme='light'] body {
+  background: transparent;
+  color: var(--sumi);
+  font-family: var(--font);
+  letter-spacing: 0.02em;
+}
+
+/* 頂端藍色暈染 + 四周泛黃 */
+html[data-theme='light'] body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    linear-gradient(to bottom, rgba(24, 58, 112, 0.88), rgba(24, 58, 112, 0.35) 46px, rgba(24, 58, 112, 0) 104px),
+    radial-gradient(ellipse at 50% 45%, rgba(0, 0, 0, 0) 55%, rgba(122, 84, 28, 0.2) 100%);
+}
+
+/* 底部景色 */
+html[data-theme='light'] body::after {
+  content: '';
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: min(42vh, 480px);
+  z-index: -1;
+  pointer-events: none;
+  background: url('./ukiyoe-scene.svg') center bottom / cover no-repeat;
+  opacity: 0.82;
+}
+
+/* ─── 字體 ─────────────────────────────────────────────── */
+html[data-theme='light'] h1,
+html[data-theme='light'] h2,
+html[data-theme='light'] h3 {
+  font-family: var(--font-brush);
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  color: var(--sumi);
+}
+
+/* 排盤頁標題：做成浮世繪的題簽框，旁邊蓋一枚朱印 */
+html[data-theme='light'] main > h1:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  padding: 0.3em 0.8em 0.25em;
+  font-size: clamp(30px, 5vw, 44px) !important;
+  background: rgba(243, 232, 204, 0.9);
+  border: 2px solid var(--sumi);
+  outline: 1px solid var(--sumi);
+  outline-offset: 3px;
+  margin: 6px 0 20px 4px !important;
+}
+html[data-theme='light'] main > h1:first-child::after {
+  content: '紫微';
+  writing-mode: vertical-rl;
+  font-size: 0.36em;
+  line-height: 1;
+  letter-spacing: 0.1em;
+  padding: 0.35em 0.25em;
+  color: var(--washi-hi);
+  background: var(--shu);
+  border-radius: 2px;
+  transform: rotate(-4deg);
+  box-shadow: inset 0 0 0 2px var(--shu), inset 0 0 0 3px rgba(243, 232, 204, 0.55);
+}
+html[data-theme='light'] main > h1:first-child + p {
+  color: var(--sumi-2) !important;
+  font-size: 15px !important;
+}
+
+/* 命盤中央的「紫微斗數命盤」等金色小標，改用毛筆字 */
+html[data-theme='light'] h2.tracking-\[0\.25em\] {
+  font-size: 20px;
+  color: var(--ai) !important;
+}
+
+/* 解讀面板墊一張紙，文字才不會壓在浪上 */
+html[data-theme='light'] main > div.grid > :nth-child(1),
+html[data-theme='light'] main > div.grid > :nth-child(2) {
+  background: rgba(243, 232, 204, 0.95);
+  border: 1px solid var(--t-border);
+  border-radius: 3px;
+  padding: 12px;
+}
+
+html[data-theme='light'] .flex.gap-2 > input + button { white-space: nowrap; }
+
+/* ─── 星曜配色：原本的金色在和紙上太淡，改成礦物顏料色 ─── */
+html[data-theme='light'] .text-amber-300 { color: #8e2416 !important; }      /* 廟旺 */
+html[data-theme='light'] .text-amber-500 { color: var(--sabi) !important; }  /* 平 */
+html[data-theme='light'] .text-amber-700\/80 { color: #8a7258 !important; }  /* 陷 */
+html[data-theme='light'] .text-sky-500\/70 { color: var(--ai-mid) !important; }
+html[data-theme='light'] .text-red-500\/60 { color: rgba(162, 58, 36, 0.85) !important; }
+
+/* ─── 表單與按鈕 ──────────────────────────────────────── */
+html[data-theme='light'] select,
+html[data-theme='light'] input[type='text'],
+html[data-theme='light'] input[type='number'],
+html[data-theme='light'] textarea {
+  font-family: var(--font) !important;
+  background-color: rgba(245, 236, 212, 0.92) !important;
+  border-color: rgba(42, 35, 30, 0.3) !important;
+  color: var(--sumi) !important;
+  border-radius: 2px !important;
+}
+html[data-theme='light'] select:focus,
+html[data-theme='light'] input:focus,
+html[data-theme='light'] textarea:focus {
+  outline: 2px solid var(--ai) !important;
+  outline-offset: 1px;
+}
+
+html[data-theme='light'] button[type='submit'],
+html[data-theme='light'] .btn-primary,
+html[data-theme='light'] .btn-accent {
+  font-family: var(--font-brush) !important;
+  font-size: 18px !important;
+  letter-spacing: 0.3em !important;
+  color: var(--washi-hi) !important;
+  background: var(--ai) !important;
+  border: 1px solid #142a44 !important;
+  border-radius: 2px !important;
+  box-shadow: 0 2px 0 #142a44 !important;
+}
+
+html[data-theme='light'] main > button:first-child {
+  font-family: var(--font-brush);
+  border: 1px solid var(--sumi) !important;
+  border-radius: 2px !important;
+  background: rgba(243, 232, 204, 0.9) !important;
+  color: var(--sumi);
+}
+
+/* 主題切換鈕隱藏（浮世繪只有一種紙色） */
+button[aria-label*='主題'],
+button[aria-label*='主題'] {
+  display: none !important;
+}
+
+@media (max-width: 640px) {
+  html[data-theme='light'] body::after { height: 32vh; opacity: 0.7; }
+}
