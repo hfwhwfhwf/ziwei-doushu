@@ -5,7 +5,7 @@ import type { ZiweiChart, Palace, Star } from '@/lib/ziwei/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 type Msg = { role: 'system' | 'user' | 'assistant'; content: string };
 const clip = (v: unknown, n = 20) => String(v ?? '').slice(0, n);
@@ -111,60 +111,78 @@ ${chartToText(chart)}
 
   const model = process.env.GEMINI_MODEL || 'gemini-4-hydrogen';
   const base = process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta';
-  let up: Response;
-  try {
-    up = await fetch(`${base}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
+  const thinkingLevel = process.env.GEMINI_THINKING || 'low'; // low = 回得快；想更深入可設 medium / high
+  const call = (withThinking: boolean) =>
+    fetch(`${base}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: system }] },
         contents,
-        generationConfig: { maxOutputTokens: 8192 },
+        generationConfig: {
+          maxOutputTokens: 8192,
+          ...(withThinking ? { thinkingConfig: { thinkingLevel } } : {}),
+        },
       }),
       signal: req.signal,
     });
-  } catch { return say('⚠️ 連不上 Gemini。'); }
-  if (!up.ok || !up.body) {
-    const detail = (await up.text().catch(() => '')).slice(0, 300);
-    console.error('[gemini]', up.status, detail);
-    const hint =
-      /API key not valid|API_KEY_INVALID/i.test(detail) ? '（金鑰錯誤，請重新複製 GEMINI_API_KEY）'
-      : up.status === 429 ? '（今天的免費額度用完或請求太頻繁，稍後再試；也可以把 GEMINI_MODEL 改成 gemini-3.5-flash-lite）'
-      : up.status === 404 ? '（模型名稱可能有誤，請檢查 GEMINI_MODEL）'
-      : up.status === 403 ? '（金鑰沒有權限，或所在地區不支援）'
-      : up.status === 503 ? '（Gemini 目前忙碌，稍後再試）' : '';
-    return say(`⚠️ Gemini 回傳錯誤 ${up.status}${hint}`);
-  }
 
-  const reader = up.body.getReader();
-  const dec = new TextDecoder();
-  let buf = '';
+  // 先回應前端（畫面會馬上出現閃爍游標），再到背景等 Gemini
   return new Response(new ReadableStream<Uint8Array>({
     async start(c) {
+      const send = (t: string) => { try { c.enqueue(sse(t)); } catch { /* 前端已斷線 */ } };
+      // 不顯示的註解行：讓連線立刻建立，等待期間每 10 秒保持連線
+      const ping = () => { try { c.enqueue(enc.encode(': ping\n\n')); } catch { /* 前端已斷線 */ } };
+      ping();
+      const keepAlive = setInterval(ping, 10000);
       try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buf += dec.decode(value, { stream: true });
-          const lines = buf.split('\n');
-          buf = lines.pop() ?? '';
-          for (const raw of lines) {
-            const line = raw.trim();
-            if (!line.startsWith('data:')) continue;
-            try {
-              const ev = JSON.parse(line.slice(5));
-              const parts = ev.candidates?.[0]?.content?.parts ?? [];
-              for (const p of parts) {
-                if (typeof p.text === 'string' && p.text && !p.thought) c.enqueue(sse(p.text));
-              }
-              if (ev.promptFeedback?.blockReason) c.enqueue(sse('⚠️ 這個問題被 Gemini 的安全機制擋下，換個問法再試試。'));
-              if (ev.error) c.enqueue(sse('\n\n⚠️ Gemini 中途出錯，請再試一次。'));
-            } catch { /* 略過 */ }
-          }
+        let up = await call(true);
+        if (up.status === 400) {
+          const detail = await up.clone().text().catch(() => '');
+          if (/thinking/i.test(detail)) up = await call(false); // 這個模型不支援思考等級設定，改用預設
         }
-      } catch { /* 中斷 */ }
+        if (!up.ok || !up.body) {
+          const detail = (await up.text().catch(() => '')).slice(0, 300);
+          console.error('[gemini]', up.status, detail);
+          const hint =
+            /API key not valid|API_KEY_INVALID/i.test(detail) ? '（金鑰錯誤，請重新複製 GEMINI_API_KEY）'
+            : up.status === 429 ? '（今天的免費額度用完或請求太頻繁，稍後再試；也可以把 GEMINI_MODEL 改成 gemini-3.5-flash-lite）'
+            : up.status === 404 ? '（模型名稱可能有誤，請檢查 GEMINI_MODEL）'
+            : up.status === 403 ? '（金鑰沒有權限，或所在地區不支援）'
+            : up.status === 503 ? '（Gemini 目前忙碌，稍後再試）' : '';
+          send(`⚠️ Gemini 回傳錯誤 ${up.status}${hint}`);
+        } else {
+          const reader = up.body.getReader();
+          const dec = new TextDecoder();
+          let buf = '';
+          let got = false;
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buf += dec.decode(value, { stream: true });
+            const lines = buf.split('\n');
+            buf = lines.pop() ?? '';
+            for (const raw of lines) {
+              const line = raw.trim();
+              if (!line.startsWith('data:')) continue;
+              try {
+                const ev = JSON.parse(line.slice(5));
+                const parts = ev.candidates?.[0]?.content?.parts ?? [];
+                for (const p of parts) {
+                  if (typeof p.text === 'string' && p.text && !p.thought) { send(p.text); got = true; }
+                }
+                if (ev.promptFeedback?.blockReason) send('⚠️ 這個問題被 Gemini 的安全機制擋下，換個問法再試試。');
+                if (ev.error) send('\n\n⚠️ Gemini 中途出錯，請再試一次。');
+              } catch { /* 略過 */ }
+            }
+          }
+          if (!got) send('⚠️ Gemini 沒有回傳內容，請再試一次。');
+        }
+      } catch (e) {
+        if (!req.signal.aborted) { console.error('[gemini] 連線失敗', e); send('⚠️ 連不上 Gemini，請稍後再試。'); }
+      }
+      clearInterval(keepAlive);
       try { c.enqueue(DONE); c.close(); } catch { /* 已斷線 */ }
     },
-    cancel() { reader.cancel().catch(() => {}); },
   }), { headers: HEADERS });
 }
