@@ -1,4 +1,4 @@
-// AI 命盤解讀接口：把命盤轉成文字，交給 Claude 串流回覆
+// AI 命盤解讀接口：把命盤轉成文字，交給 Google Gemini 串流回覆
 import { STEMS, BRANCHES, SHICHEN } from '@/lib/ziwei/constants';
 import { detectPatterns } from '@/lib/ziwei/patterns';
 import type { ZiweiChart, Palace, Star } from '@/lib/ziwei/types';
@@ -84,15 +84,16 @@ export async function POST(req: Request) {
     .map((m: any) => ({ role: m.role, content: m.content.slice(0, 8000) }));
   if (!history.length || history[history.length - 1].role !== 'user') return say('⚠️ 請先輸入問題。');
 
-  const key = process.env.ANTHROPIC_API_KEY;
-  if (!key) return say('⚠️ 還沒設定 Claude 金鑰：請在 Vercel 的 Environment Variables 加上 ANTHROPIC_API_KEY 後重新部署。');
-  // Claude 要求對話從 user 開始、user/assistant 交替
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) return say('⚠️ 還沒設定 Gemini 金鑰：請在 Vercel 的 Environment Variables 加上 GEMINI_API_KEY 後重新部署。');
+  // Gemini 的對話角色是 user / model，從 user 開始，相同角色合併
   while (history.length && history[0].role !== 'user') history.shift();
-  const turns: Msg[] = [];
+  const contents: { role: 'user' | 'model'; parts: { text: string }[] }[] = [];
   for (const m of history) {
-    const last = turns[turns.length - 1];
-    if (last && last.role === m.role) last.content += '\n\n' + m.content;
-    else turns.push({ ...m });
+    const role = m.role === 'assistant' ? 'model' : 'user';
+    const last = contents[contents.length - 1];
+    if (last && last.role === role) last.parts[0].text += '\n\n' + m.content;
+    else contents.push({ role, parts: [{ text: m.content }] });
   }
 
   const lang = process.env.AI_REPLY_LANG || '繁體中文（台灣用語）';
@@ -108,29 +109,31 @@ ${chartToText(chart)}
 5. 用${lang}回答，約 400–900 字。
 6. 版面：不要用 # 標題或表格；每個小標題單獨一行寫成 **【小標題】**，重點用 **粗體**，條列用「・」開頭。`;
 
+  const model = process.env.GEMINI_MODEL || 'gemini-4-hydrogen';
+  const base = process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta';
   let up: Response;
   try {
-    up = await fetch(process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com/v1/messages', {
+    up = await fetch(`${base}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2026-10-21' },
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
       body: JSON.stringify({
-        model: process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5',
-        max_tokens: 4096,
-        stream: true,
-        system,
-        messages: turns,
+        systemInstruction: { parts: [{ text: system }] },
+        contents,
+        generationConfig: { maxOutputTokens: 8192 },
       }),
       signal: req.signal,
     });
-  } catch { return say('⚠️ 連不上 Claude。'); }
+  } catch { return say('⚠️ 連不上 Gemini。'); }
   if (!up.ok || !up.body) {
-    const detail = (await up.text().catch(() => '')).slice(0, 200);
-    console.error('[claude]', up.status, detail);
-    const hint: Record<number, string> = {
-      400: '（請求格式或額度問題，請確認帳戶已儲值）', 401: '（金鑰錯誤）', 403: '（金鑰沒有權限）',
-      404: '（模型名稱可能有誤）', 429: '（請求太頻繁或額度用完）', 529: '（Claude 目前忙碌，稍後再試）',
-    };
-    return say(`⚠️ Claude 回傳錯誤 ${up.status}${hint[up.status] ?? ''}`);
+    const detail = (await up.text().catch(() => '')).slice(0, 300);
+    console.error('[gemini]', up.status, detail);
+    const hint =
+      /API key not valid|API_KEY_INVALID/i.test(detail) ? '（金鑰錯誤，請重新複製 GEMINI_API_KEY）'
+      : up.status === 429 ? '（今天的免費額度用完或請求太頻繁，稍後再試；也可以把 GEMINI_MODEL 改成 gemini-3.5-flash-lite）'
+      : up.status === 404 ? '（模型名稱可能有誤，請檢查 GEMINI_MODEL）'
+      : up.status === 403 ? '（金鑰沒有權限，或所在地區不支援）'
+      : up.status === 503 ? '（Gemini 目前忙碌，稍後再試）' : '';
+    return say(`⚠️ Gemini 回傳錯誤 ${up.status}${hint}`);
   }
 
   const reader = up.body.getReader();
@@ -150,8 +153,12 @@ ${chartToText(chart)}
             if (!line.startsWith('data:')) continue;
             try {
               const ev = JSON.parse(line.slice(5));
-              if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta' && ev.delta.text) c.enqueue(sse(ev.delta.text));
-              else if (ev.type === 'error') c.enqueue(sse('\n\n⚠️ Claude 中途出錯，請再試一次。'));
+              const parts = ev.candidates?.[0]?.content?.parts ?? [];
+              for (const p of parts) {
+                if (typeof p.text === 'string' && p.text && !p.thought) c.enqueue(sse(p.text));
+              }
+              if (ev.promptFeedback?.blockReason) c.enqueue(sse('⚠️ 這個問題被 Gemini 的安全機制擋下，換個問法再試試。'));
+              if (ev.error) c.enqueue(sse('\n\n⚠️ Gemini 中途出錯，請再試一次。'));
             } catch { /* 略過 */ }
           }
         }
@@ -161,4 +168,3 @@ ${chartToText(chart)}
     cancel() { reader.cancel().catch(() => {}); },
   }), { headers: HEADERS });
 }
-
