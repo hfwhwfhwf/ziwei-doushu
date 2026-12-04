@@ -1,4 +1,4 @@
-// AI 命盤解讀接口：把命盤轉成文字，交給 OpenAI 相容模型（預設 DeepSeek）串流回覆
+// AI 命盤解讀接口：把命盤轉成文字，交給 Claude 串流回覆
 import { STEMS, BRANCHES, SHICHEN } from '@/lib/ziwei/constants';
 import { detectPatterns } from '@/lib/ziwei/patterns';
 import type { ZiweiChart, Palace, Star } from '@/lib/ziwei/types';
@@ -71,16 +71,6 @@ const HEADERS = { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Con
 const say = (t: string) =>
   new Response(new ReadableStream({ start(c) { c.enqueue(sse(t)); c.enqueue(DONE); c.close(); } }), { headers: HEADERS });
 
-function config() {
-  const p = (process.env.AI_PROVIDER || 'deepseek').toLowerCase();
-  if (p === 'deepseek') return {
-    url: process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com',
-    key: process.env.DEEPSEEK_API_KEY || '',
-    model: process.env.DEEPSEEK_MODEL || 'deepseek-flash',
-  };
-  return { url: process.env.AI_BASE_URL || '', key: process.env.AI_API_KEY || '', model: process.env.AI_MODEL || '' };
-}
-
 export async function POST(req: Request) {
   let body: { chart?: ZiweiChart; messages?: unknown };
   try { body = await req.json(); } catch { return new Response('Bad JSON', { status: 400 }); }
@@ -94,8 +84,16 @@ export async function POST(req: Request) {
     .map((m: any) => ({ role: m.role, content: m.content.slice(0, 8000) }));
   if (!history.length || history[history.length - 1].role !== 'user') return say('⚠️ 請先輸入問題。');
 
-  const cfg = config();
-  if (!cfg.url || !cfg.key || !cfg.model) return say('⚠️ 還沒設定 AI 金鑰：請在 Vercel 的 Environment Variables 加上 DEEPSEEK_API_KEY 後重新部署。');
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (!key) return say('⚠️ 還沒設定 Claude 金鑰：請在 Vercel 的 Environment Variables 加上 ANTHROPIC_API_KEY 後重新部署。');
+  // Claude 要求對話從 user 開始、user/assistant 交替
+  while (history.length && history[0].role !== 'user') history.shift();
+  const turns: Msg[] = [];
+  for (const m of history) {
+    const last = turns[turns.length - 1];
+    if (last && last.role === m.role) last.content += '\n\n' + m.content;
+    else turns.push({ ...m });
+  }
 
   const lang = process.env.AI_REPLY_LANG || '繁體中文（台灣用語）';
   const system = `你是一位研習倪海廈《天紀》紫微斗數體系的命理老師，替使用者解讀下面這張命盤。
@@ -107,20 +105,32 @@ ${chartToText(chart)}
 2. 先看命宮、身宮與三方四正，再看使用者問的宮位；問到運勢時再疊大限。
 3. 語氣具體、溫和、不嚇人；凶象要說清楚，也要給可行的建議。
 4. 六親判斷紫微較弱，提到時註明僅供參考；不做醫療、法律、投資的具體指示。
-5. 用${lang}回答，適度使用小標題與條列，約 400–900 字。`;
+5. 用${lang}回答，約 400–900 字。
+6. 版面：不要用 # 標題或表格；每個小標題單獨一行寫成 **【小標題】**，重點用 **粗體**，條列用「・」開頭。`;
 
   let up: Response;
   try {
-    up = await fetch(cfg.url.replace(/\/+$/, '') + '/chat/completions', {
+    up = await fetch(process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com/v1/messages', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.key}` },
-      body: JSON.stringify({ model: cfg.model, stream: true, temperature: 0.7, max_tokens: 4096, messages: [{ role: 'system', content: system }, ...history] }),
+      headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2026-10-21' },
+      body: JSON.stringify({
+        model: process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5',
+        max_tokens: 4096,
+        stream: true,
+        system,
+        messages: turns,
+      }),
       signal: req.signal,
     });
-  } catch { return say('⚠️ 連不上 AI 服務。'); }
+  } catch { return say('⚠️ 連不上 Claude。'); }
   if (!up.ok || !up.body) {
-    const hint: Record<number, string> = { 401: '（金鑰錯誤）', 402: '（餘額不足）', 404: '（模型名稱可能有誤）', 429: '（請求太頻繁）' };
-    return say(`⚠️ AI 服務回傳錯誤 ${up.status}${hint[up.status] ?? ''}`);
+    const detail = (await up.text().catch(() => '')).slice(0, 200);
+    console.error('[claude]', up.status, detail);
+    const hint: Record<number, string> = {
+      400: '（請求格式或額度問題，請確認帳戶已儲值）', 401: '（金鑰錯誤）', 403: '（金鑰沒有權限）',
+      404: '（模型名稱可能有誤）', 429: '（請求太頻繁或額度用完）', 529: '（Claude 目前忙碌，稍後再試）',
+    };
+    return say(`⚠️ Claude 回傳錯誤 ${up.status}${hint[up.status] ?? ''}`);
   }
 
   const reader = up.body.getReader();
@@ -137,10 +147,11 @@ ${chartToText(chart)}
           buf = lines.pop() ?? '';
           for (const raw of lines) {
             const line = raw.trim();
-            if (!line.startsWith('data:') || line.includes('[DONE]')) continue;
+            if (!line.startsWith('data:')) continue;
             try {
-              const t = JSON.parse(line.slice(5)).choices?.[0]?.delta?.content;
-              if (typeof t === 'string' && t) c.enqueue(sse(t));
+              const ev = JSON.parse(line.slice(5));
+              if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta' && ev.delta.text) c.enqueue(sse(ev.delta.text));
+              else if (ev.type === 'error') c.enqueue(sse('\n\n⚠️ Claude 中途出錯，請再試一次。'));
             } catch { /* 略過 */ }
           }
         }
@@ -150,3 +161,4 @@ ${chartToText(chart)}
     cancel() { reader.cancel().catch(() => {}); },
   }), { headers: HEADERS });
 }
+
